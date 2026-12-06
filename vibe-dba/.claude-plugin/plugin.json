@@ -1,0 +1,11 @@
+{
+  "name": "vibe-dba",
+  "version": "1.1.0",
+  "description": "Health-check a running MariaDB server: collect over a time window with a MariaDB Shell plugin, generate a report, and add Claude's analysis. The collector runs as tools of the mariadb MCP server from MariaDB's ai-plugins.",
+  "author": { "name": "MariaDB Foundation", "url": "https://mariadb.org" },
+  "homepage": "https://github.com/robertsilen/mariadb-skills/tree/vibe-dba-shell-plugin/vibe-dba",
+  "repository": "https://github.com/robertsilen/mariadb-skills",
+  "license": "MIT",
+  "keywords": ["mariadb", "dba", "health-check", "audit", "mariadb-shell", "mcp"],
+  "skills": "./"
+}

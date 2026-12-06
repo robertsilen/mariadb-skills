@@ -5,9 +5,9 @@ description: "Health check or audit a running MariaDB server. Use when the user 
 
 # Vibe DBA
 
-*Last updated: 2026-10-19*
+*Last updated: 2026-12-06*
 
-> **Requires:** a real MariaDB server the user can collect from, [MariaDB Shell](https://github.com/mariadb-corporation/mariadb-shell) to run the collector plugin, and Python 3.9+ to generate the report. Assume MariaDB **11.8 LTS** unless the server reports otherwise — the report states the actual version, so use that.
+> **Requires:** a real MariaDB server the user can collect from, [MariaDB Shell](https://github.com/mariadb-corporation/mariadb-shell) 26.12.0 or later to run the collector plugin, and Python 3.9+ to generate the report. Assume MariaDB **11.8 LTS** unless the server reports otherwise — the report states the actual version, so use that.
 >
 > **Where the tools live:** the `collector/` directory **next to this file**, wherever this skill is installed. Work out that path before running anything — do not assume the current working directory. `README.md` beside this file documents every flag; read it rather than guessing.
 
@@ -26,7 +26,7 @@ add correlation, prioritisation and judgement on top of it.
 
 | Pattern | What to do instead |
 |---|---|
-| Running `SELECT`/`SHOW` against the database yourself — via MCP, a `mariadb` client, or any other connection | **Never query the server directly.** Run the collector. Direct queries throw away the time series, the reproducibility and the audit trail, and produce a snapshot — the exact failure this tool exists to prevent |
+| Running `SELECT`/`SHOW` against the database yourself — via MCP, a `mariadb` client, or any other connection | **Never query the server directly.** Run the collector: the `vibe_dba` MCP tools when they are offered, otherwise the shell commands below. Direct queries throw away the time series, the reproducibility and the audit trail, and produce a snapshot — the exact failure this tool exists to prevent |
 | Opening the collected files to analyse them | **Read the report, not the collection.** `global_status.out.gz` alone is ~23,000 lines of repeated samples. Generate the report and read that |
 | Writing findings only into the chat reply | **Findings go in `annotations.json`**, then the report is regenerated. The deliverable is a file the user can print, forward and compare next month |
 | Editing the report HTML to add commentary | Never touch generated HTML. Annotations are a separate input merged at render time |
@@ -64,17 +64,46 @@ question usually surfaces it, and it converts a vague request into a targeted on
 ### 2. Check the collector can run
 
 Needed: shell access on the server **or** network access from elsewhere, a MariaDB
-user with read access, and MariaDB Shell (`mariadb-shell --version`) where the
-collector runs. Link the plugin into it once:
+user with read access, and MariaDB Shell 26.12.0 or later (`mariadb-shell --version`)
+where the collector runs.
+
+**If an MCP server offers `vibe_dba.collect_environment` and
+`vibe_dba.collect_metrics`, the collector is ready** — use them in step 4. In Claude
+Code they come from the `mariadb` server of MariaDB's ai-plugins, and the client
+prefixes the names and turns dots into underscores:
+`mcp__plugin_dev_mariadb__vibe_dba_collect_metrics`, with `sql` in place of `dev` for
+that plugin. The same applies to `db.connect`, `task.get` and `task.cancel` below.
+
+Otherwise check the machine you run on with the setup script beside the collector:
 
 ```sh
-mkdir -p ~/.mariadb-shell/plugins
-ln -s <skill-dir>/collector/shell-plugin/vibe_dba ~/.mariadb-shell/plugins/vibe_dba
+python3 collector/scripts/vibe-dba-setup.py --check
 ```
 
-`<skill-dir>` is the directory holding this `SKILL.md`. If the skill is installed as
-a symlink, resolve it first — the link has to point at the real path. On a server the
-skill is not installed on, copy `collector/shell-plugin/vibe_dba` there and link that.
+It changes nothing and says what is missing: MariaDB Shell 26.12.0 or later, the shell
+plugin, or the MCP tool group. To fix it, tell the user what the script will change —
+it copies the shell plugin into MariaDB Shell, adds `vibe_dba` to the extension groups
+the MCP server serves, and allows the directory given — then run it:
+
+```sh
+python3 collector/scripts/vibe-dba-setup.py /tmp/collect
+```
+
+In Claude Code, `/vibe-dba:setup /tmp/collect` does the same. A running MCP server
+gets the tools only when it restarts (in Claude Code: `/mcp`, reconnect `mariadb`), so
+in this session collect with the shell commands in step 4. If the script finds no
+suitable shell, give the user the install command it prints.
+
+On a database server this skill is not installed on, install the plugin from its
+repository instead:
+
+```sh
+mariadb-shell --py -e "plugins.repositories.add('https://raw.githubusercontent.com/robertsilen/mariadb-skills/vibe-dba-shell-plugin/vibe-dba/collector/mariadb-shell-plugins-manifest.json')"
+mariadb-shell --py -e "plugins.install('vibeDba')"
+```
+
+Adding the repository asks the user to type `yes`, so hand that command over rather
+than answering for them. `mariadb-shell -- vibeDba version` confirms the install.
 
 ### 3. Choose the collection window
 
@@ -99,11 +128,20 @@ quiet Tuesday instead."*
 
 Environment is a one-off snapshot; metrics sample over the window. Run both.
 
-The connection is the shell's own, so use whatever `mariadb-shell` accepts:
+**Through the MCP tools:** open a connection with `db.connect`, then call
+`vibe_dba.collect_environment` and `vibe_dba.collect_metrics` with its
+`connection_id`, an `output_dir` inside the allowed paths, and options such as
+`{"duration": "10m", "package": false}`. Each returns a task id at once. Follow it with
+`task.get` — a metrics task runs for its whole window, so check back at intervals
+rather than in a tight loop. The finished task's result names the directory written.
+`task.cancel` stops a metrics run early and keeps the shorter window.
+
+**Through the shell:** the connection is the shell's own, so use whatever
+`mariadb-shell` accepts. The first argument is the directory to write under:
 
 ```sh
-mariadb-shell collector@localhost -- vibeDba collect-environment --outputDir=/tmp/collect --package=false
-mariadb-shell collector@localhost -- vibeDba collect-metrics --outputDir=/tmp/collect --duration=10m --package=false
+mariadb-shell collector@localhost -- vibeDba collect-environment /tmp/collect --package=false
+mariadb-shell collector@localhost -- vibeDba collect-metrics /tmp/collect --duration=10m --package=false
 ```
 
 Collecting over the network instead of on the server works the same way —
@@ -241,7 +279,8 @@ Leave the user with a command they can run.
 ## Defer to the other skills
 
 Cite them; do not restate them. When the audit surfaces something they cover, name
-the skill and move on.
+the skill and move on. MariaDB's ai-plugins `dev` plugin ships all of these except
+`mariadb-replication-and-ha`; with it installed they are `dev:<name>`.
 
 | Finding | Skill |
 |---|---|

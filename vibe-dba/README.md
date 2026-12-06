@@ -1,6 +1,6 @@
 # Vibe DBA
 
-*Last updated: 2026-10-19*
+*Last updated: 2026-12-06*
 
 **Audit a running MariaDB server.** Collect data from it, turn that into a report you
 can read, and have an AI agent add analysis on top.
@@ -73,15 +73,50 @@ The skill is `SKILL.md` in this directory. It runs the whole process: asks what 
 need, chooses a collection window, runs the collectors, generates the report, writes
 its analysis, and hands you the file.
 
-Unlike the other skills here, **this one needs the collector alongside it**, so install
-the whole directory rather than the single file. A symlink is easiest and means edits
-take effect immediately:
+### In Claude Code, with MariaDB's ai-plugins
+
+This directory is also a Claude Code plugin. It works alongside the `dev` (or `sql`)
+plugin of [MariaDB's ai-plugins](https://github.com/mariadb/ai-plugins): that
+plugin's `mariadb` MCP server offers the collector as two tools, and nothing in
+ai-plugins has to change for it.
+
+```text
+/plugin marketplace add mariadb/ai-plugins
+/plugin install dev@mariadb
+/plugin marketplace add robertsilen/mariadb-skills#vibe-dba-shell-plugin
+/plugin install vibe-dba@mariadb-skills
+/vibe-dba:setup ~/vibe-dba
+```
+
+`/vibe-dba:setup` copies the collector into MariaDB Shell's plugin directory, adds
+`vibe_dba` to the extension groups the MCP server serves, and allows the directory
+given for collections. It needs MariaDB Shell 26.12.0 or later, which the `mariadb`
+server installs the first time it starts. Run `/mcp` and reconnect the `mariadb` server
+afterwards, or start a new session, so the server picks up the tools.
+
+From then on the agent collects through `vibe_dba.collect_environment` and
+`vibe_dba.collect_metrics` (Claude Code lists them as
+`mcp__plugin_dev_mariadb__vibe_dba_collect_environment` and so on). ai-plugins' guard
+against the `mariadb` command-line client stays on: nothing here needs that client.
+The briefings the analysis defers to, such as `mariadb-query-optimization` and
+`mariadb-features`, come with the `dev` plugin.
+
+### Other agents, or without the plugin
+
+**The skill needs the collector alongside it**, so install the whole directory rather
+than the single file. A symlink is easiest and means edits take effect immediately:
 
 ```sh
 ln -s "$(pwd)/vibe-dba" ~/.claude/skills/vibe-dba     # from the repository root
 ```
 
-Other agents read different locations — OpenAI Codex uses `~/.agents/skills/`.
+Other agents read different locations — OpenAI Codex uses `~/.agents/skills/`. To give
+an agent the MCP tools without the Claude Code plugin, run the same setup from the
+checkout, for whatever MCP server runs `mariadb-shell -- mcp start-server` for you:
+
+```sh
+python3 vibe-dba/collector/scripts/vibe-dba-setup.py ~/vibe-dba
+```
 
 Then ask for what you want:
 
@@ -104,17 +139,22 @@ No agent required. Needs a MariaDB user with read access,
 [MariaDB Shell](https://github.com/mariadb-corporation/mariadb-shell) where the
 collector runs, and Python 3.9+ to report (standard library only).
 
-Link the plugin into the shell once, then collect through the shell's connection:
+Install the plugin into the shell once (it needs MariaDB Shell 26.12.0 or later), then
+collect through the shell's connection:
 
 ```sh
-mkdir -p ~/.mariadb-shell/plugins
-ln -s "$(pwd)/collector/shell-plugin/vibe_dba" ~/.mariadb-shell/plugins/vibe_dba
+mariadb-shell --py -e "plugins.repositories.add('https://raw.githubusercontent.com/robertsilen/mariadb-skills/vibe-dba-shell-plugin/vibe-dba/collector/mariadb-shell-plugins-manifest.json')"
+mariadb-shell --py -e "plugins.install('vibeDba')"
 
-mariadb-shell collector@localhost -- vibeDba collect-environment --outputDir=/tmp/collect
-mariadb-shell collector@localhost -- vibeDba collect-metrics --outputDir=/tmp/collect --duration=10m
+mariadb-shell collector@localhost -- vibeDba collect-environment /tmp/collect
+mariadb-shell collector@localhost -- vibeDba collect-metrics /tmp/collect --duration=10m
 
 python3 collector/scripts/mariadb-report.py /tmp/collect -o report.html
 ```
+
+From a checkout, `python3 collector/scripts/vibe-dba-setup.py` copies the plugin into the
+shell instead, or link `collector/shell-plugin/vibe_dba` into `~/.mariadb-shell/plugins/`
+so edits take effect at the next shell start.
 
 The metrics run blocks for its full duration. The report script takes the parent
 directory and finds both collections underneath it. Add `--text` for a plain-text
@@ -131,17 +171,17 @@ is installed.
 `~/.local`, no root needed:
 
 ```sh
-scp -r collector/shell-plugin/vibe_dba server:
 ssh server
 curl -fsSL https://github.com/mariadb-corporation/mariadb-shell/raw/main/install.sh | bash
-mkdir -p ~/.mariadb-shell/plugins && ln -s ~/vibe_dba ~/.mariadb-shell/plugins/vibe_dba
+mariadb-shell --py -e "plugins.repositories.add('https://raw.githubusercontent.com/robertsilen/mariadb-skills/vibe-dba-shell-plugin/vibe-dba/collector/mariadb-shell-plugins-manifest.json')"
+mariadb-shell --py -e "plugins.install('vibeDba')"
 ```
 
 **2. Collect.** Environment first — it takes seconds — then metrics over your window:
 
 ```sh
-mariadb-shell collector@localhost -- vibeDba collect-environment --outputDir=/tmp/collect
-mariadb-shell collector@localhost -- vibeDba collect-metrics --outputDir=/tmp/collect --duration=10m
+mariadb-shell collector@localhost -- vibeDba collect-environment /tmp/collect
+mariadb-shell collector@localhost -- vibeDba collect-metrics /tmp/collect --duration=10m
 ```
 
 Run both. Metrics alone gives you charts with none of the schema, configuration,
@@ -163,8 +203,8 @@ scp 'server:/tmp/collect/*.tgz' collect/
 python3 collector/scripts/mariadb-report.py collect -o report.html
 ```
 
-**4. Clean up** — remove `~/vibe_dba`, the plugin link and `/tmp/collect` on the server,
-and the shell too if it was installed only for this.
+**4. Clean up** — run `plugins.uninstall('vibeDba')` and remove `/tmp/collect` on the
+server, and the shell too if it was installed only for this.
 
 ### The database user
 
@@ -197,8 +237,8 @@ server over the network. The plugin notices the server is not local and skips th
 operating-system data, which it could only read from the machine it runs on:
 
 ```sh
-mariadb-shell collector@db.example.com -- vibeDba collect-environment --outputDir=/tmp/collect
-mariadb-shell collector@db.example.com -- vibeDba collect-metrics --outputDir=/tmp/collect --duration=10m
+mariadb-shell collector@db.example.com -- vibeDba collect-environment /tmp/collect
+mariadb-shell collector@db.example.com -- vibeDba collect-metrics /tmp/collect --duration=10m
 ```
 
 Everything MariaDB-side is still collected; the report states which sections are
@@ -259,9 +299,12 @@ version and is where the remaining work is.
 - **macOS** — hardware identity is collected, but the sampled operating-system metrics
   (`vmstat`, `mpstat`, `iostat`, `/proc/diskstats`) are Linux-only. MariaDB collection
   is unaffected.
-- **Distribution** — the plugin is linked into the shell by hand. Shipping it with
-  MariaDB Shell, or through the shell's `plugins` repository mechanism, would remove
-  that step.
+- **Distribution** — the collector installs through the shell's `plugins` repository
+  mechanism or the Claude Code plugin, but both are prototypes on this branch. The
+  next step is shipping it where MariaDB users already get their tools, such as a
+  plugin in MariaDB's ai-plugins.
+- **Remote MCP** — a multi-tenant MCP server serves no extension groups, so the tools
+  reach agents only through a server for a single user.
 
 ## Credits
 

@@ -1,0 +1,14 @@
+{
+  "name": "mariadb-skills",
+  "owner": { "name": "MariaDB Foundation", "url": "https://mariadb.org" },
+  "metadata": {
+    "description": "MariaDB Foundation agent skills. Vibe DBA is a prototype on the vibe-dba-shell-plugin branch."
+  },
+  "plugins": [
+    {
+      "name": "vibe-dba",
+      "source": "./vibe-dba",
+      "description": "Health-check a running MariaDB server with a collector, a mechanical report and Claude's analysis. Works with the dev or sql plugin of MariaDB's ai-plugins."
+    }
+  ]
+}
