@@ -1,1 +1,4 @@
 __pycache__/
+
+# Plugin packages built by scripts/build-plugin-package.py
+dist/

@@ -1,0 +1,28 @@
+{
+  "fileType": "MariaDB Shell Plugins Manifest",
+  "version": "0.0.1",
+  "repository": {
+    "name": "Vibe DBA",
+    "description": "Vibe DBA health-check collector for MariaDB Server, a MariaDB Foundation prototype.",
+    "url": "https://raw.githubusercontent.com/robertsilen/mariadb-skills/vibe-dba-shell-plugin/vibe-dba/collector/mariadb-shell-plugins-manifest.json"
+  },
+  "plugins": [
+    {
+      "name": "vibeDba",
+      "caption": "Vibe DBA collector",
+      "moduleName": "vibe_dba",
+      "description": "Collects configuration, schema and time-series counters from a MariaDB server for the Vibe DBA skill. Read-only towards the database. Also offered to AI agents as the MCP tool group vibe_dba.",
+      "latestVersion": "1.1.0",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "developmentStage": "preview",
+          "shellVersionMin": "26.12.0",
+          "urls": {
+            "community": "https://github.com/robertsilen/mariadb-skills/releases/download/vibe-dba-v1.1.0/vibe_dba-1.1.0.zip"
+          }
+        }
+      ]
+    }
+  ]
+}

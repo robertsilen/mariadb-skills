@@ -115,9 +115,16 @@ def _stop_os_commands(procs):
         os.remove(raw)
 
 
-def collect(ctx, seconds, replication):
+def collect(ctx, seconds, replication, task=None):
     """Sample until `seconds` elapse (None: until Ctrl-C). Returns True if the
-    window was cut short by Ctrl-C."""
+    window was cut short by Ctrl-C or by cancelling `task`, the MCP background
+    task the collection runs as, if any."""
+    stop_on = (KeyboardInterrupt,)
+    if task is not None:
+        # Only shells that run plugin functions as tasks have this module.
+        from mysqlsh.task_manager import TaskCancelled
+        stop_on = (KeyboardInterrupt, TaskCancelled)
+
     streams = [_Stream(ctx, name, every, _sql_sampler(sql, mode))
                for name, every, sql, mode in SQL_STREAMS]
     if replication:
@@ -135,11 +142,17 @@ def collect(ctx, seconds, replication):
     for stream in streams:
         stream.due = start
     next_progress = start + 60
+    next_task_report = start
     interrupted = False
 
     try:
         while True:
             now = time.monotonic()
+            if task is not None:
+                task.check_cancelled()
+                if now >= next_task_report:
+                    task.progress(int(now - start), int(seconds))
+                    next_task_report = now + 5
             if end is not None and now >= end:
                 break
             for stream in streams:
@@ -157,7 +170,7 @@ def collect(ctx, seconds, replication):
             if end is not None:
                 wake = min(wake, end)
             time.sleep(max(0.0, wake - time.monotonic()))
-    except KeyboardInterrupt:
+    except stop_on:
         interrupted = True
     finally:
         for stream in streams:

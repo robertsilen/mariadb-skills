@@ -15,7 +15,11 @@ import tarfile
 
 from mysqlsh import DBError
 
-COLLECTOR_VERSION = "1.0"
+# The plugin version: plugins.update() compares it with the repository manifest.
+VERSION = "1.1.0"
+COLLECTOR_VERSION = VERSION
+# The first shell whose MCP server serves plugin functions as tools.
+SHELL_VERSION_MIN = "26.12.0"
 
 
 def timestamp():
@@ -179,9 +183,15 @@ class Context:
             f.write(data)
 
 
-def run_collectors(ctx, collectors):
-    """Run (name, enabled, function) entries in order, isolating failures."""
-    for name, enabled, func in collectors:
+def run_collectors(ctx, collectors, progress=None):
+    """Run (name, enabled, function) entries in order, isolating failures.
+
+    `progress(done, total)` runs before each entry, outside the failure
+    isolation, so it can stop the run by raising."""
+    collectors = list(collectors)
+    for done, (name, enabled, func) in enumerate(collectors):
+        if progress is not None:
+            progress(done, len(collectors))
         if not enabled:
             ctx.log(f"skip {name}")
             continue
@@ -199,17 +209,25 @@ def run_collectors(ctx, collectors):
 # ---------------------------------------------------------------------------
 
 
-def open_collection_session(shell):
-    """A private copy of the global session, so collection never changes the
-    user's current schema or session state."""
+def open_collection_session(shell, session=None):
+    """The session to collect over, and whether this plugin opened it.
+
+    A given session (the MCP server passes one opened for the call) is used as
+    it is: collection only reads, and never changes its schema or variables.
+    Otherwise this opens a private copy of the global session, so collection
+    never changes the user's current schema or session state."""
     from mysqlsh import Error
-    if shell.get_session() is None:
-        raise Error("Not connected. Start the shell with a connection, for "
-                    "example: mariadb-shell root@localhost")
-    session = shell.open_session()
+    owned = session is None
+    if owned:
+        if shell.get_session() is None:
+            raise Error("Not connected. Start the shell with a connection, for "
+                        "example: mariadb-shell root@localhost")
+        session = shell.open_session()
     if shell.parse_uri(session.uri).get("scheme") == "mysqlx":
+        if owned:
+            session.close()
         raise Error("Connect with the classic protocol (mariadb:// or mysql://).")
-    return session
+    return session, owned
 
 
 def server_is_local(shell, session):
